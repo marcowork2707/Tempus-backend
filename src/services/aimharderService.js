@@ -517,7 +517,9 @@ function getTermRenewalReportRange(referenceDateStr = null) {
   }
 
   const year = referenceDate.getFullYear();
-  const month = referenceDate.getMonth();
+  // En la primera quincena el cierre que interesa es el del mes anterior (p. ej. el 1 de
+  // diciembre: 23/11–06/12, no 28/12–03/01). Pasa al arrastrar tareas o al abrir el informe a inicio de mes.
+  const month = referenceDate.getDate() <= 15 ? referenceDate.getMonth() - 1 : referenceDate.getMonth();
 
   const lastDayOfMonth = new Date(year, month + 1, 0);
   const lastDayDow = lastDayOfMonth.getDay();
@@ -5547,6 +5549,44 @@ async function getTariffChangeReport(centerId, referenceDateStr = null, options 
     : getTermRenewalReportRange(referenceDateStr);
   console.log('[AimHarder] ===== Scraping cambios de tarifa (on ramp -> crossfit) =====');
   console.log(`[AimHarder] Rango informe: ${range.startIso} -> ${range.endIso}`);
+
+  // Vía principal: el endpoint JSON del informe "Cambios de tarifa" (la interfaz nueva de
+  // Informes ya no tiene el formulario antiguo). En modo debug se sigue usando la página.
+  if (!debug) {
+    try {
+      const rows = await fetchAimHarderReportRows(config, 'newPricingOption', {
+        from: range.startIso,
+        to: range.endIso,
+      });
+      const seen = new Set();
+      const clients = [];
+      for (const row of rows) {
+        const memberName = normalizeReportText(row.name);
+        const cancelledTariff = stripReportTags(row.oldPricings);
+        const newTariff = stripReportTags(row.newPricings);
+        if (!memberName || !isOnRampTariff(cancelledTariff) || !isCrossfitTariff(newTariff)) continue;
+        const id = row.id ? String(row.id) : '';
+        const dedupeKey = id || `${memberName}::${newTariff}`;
+        if (seen.has(dedupeKey)) continue;
+        seen.add(dedupeKey);
+        clients.push({
+          id: id || undefined,
+          memberName,
+          phone: normalizeReportText(row.phones),
+          locality: normalizeReportText(row.city),
+          cancelledTariff,
+          newTariff,
+          joinDate: normalizeReportText(row.entryDate),
+          // El id del informe es el cid del cliente en AimHarder.
+          profileUrl: id ? new URL(`clients?cid=${id}`, config.baseUrl).toString() : '',
+        });
+      }
+      console.log(`[AimHarder] ${rows.length} cambios de tarifa (API), ${clients.length} on ramp -> crossfit`);
+      return { startDate: range.startIso, endDate: range.endIso, clients };
+    } catch (error) {
+      console.warn(`[AimHarder] Endpoint de cambios de tarifa falló (${error.message}); probando con la página de Informes`);
+    }
+  }
 
   const browser = await chromium.launch({ headless: true, slowMo: 0 });
   try {
