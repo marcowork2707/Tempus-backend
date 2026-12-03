@@ -729,6 +729,11 @@ const isInvestmentExpense = (expense) => {
   return normalizedType.includes('inversion') || normalizedCategory.includes('inversion');
 };
 
+// ?excludeInvestment=1 en las pantallas de contabilidad: se quitan los gastos de inversión
+// de la vista y de todos los totales (gastos, por tipo/categoría, beneficio).
+const wantsInvestmentExcluded = (query) => ['1', 'true', 'yes'].includes(String(query?.excludeInvestment || '').toLowerCase());
+const withoutInvestment = (expenses, exclude) => (exclude ? expenses.filter((expense) => !isInvestmentExpense(expense)) : expenses);
+
 const computeInstalacionesInvestmentYearToDate = async (centerId, month) => {
   const { year } = buildMonthDateRange(month);
   const expenses = await CenterExpense.find({
@@ -3506,9 +3511,10 @@ exports.getCenterExpensesSummary = catchAsyncErrors(async (req, res, next) => {
       .sort({ date: 1, createdAt: 1 }),
     buildSalaryExpensesForMonth({ centerId: req.params.id, month }),
   ]);
+  const visibleManualExpenses = withoutInvestment(manualExpenses, wantsInvestmentExcluded(req.query));
 
   const summary = buildExpensesSummary({
-    manualExpenses,
+    manualExpenses: visibleManualExpenses,
     salaryExpenses,
   });
 
@@ -3516,7 +3522,7 @@ exports.getCenterExpensesSummary = catchAsyncErrors(async (req, res, next) => {
     success: true,
     month,
     summary,
-    manualExpenses,
+    manualExpenses: visibleManualExpenses,
     salaryExpenses,
   });
 });
@@ -6491,6 +6497,7 @@ exports.getBalanceRange = catchAsyncErrors(async (req, res, next) => {
     if (months.length > 36) break; // safety cap
   }
 
+  const excludeInvestment = wantsInvestmentExcluded(req.query);
   const monthlyData = await Promise.all(
     months.map(async (month) => {
       const [manualExpenses, salaryExpenses] = await Promise.all([
@@ -6500,7 +6507,10 @@ exports.getBalanceRange = catchAsyncErrors(async (req, res, next) => {
         buildSalaryExpensesForMonth({ centerId: req.params.id, month }),
       ]);
 
-      const summary = buildExpensesSummary({ manualExpenses, salaryExpenses });
+      const summary = buildExpensesSummary({
+        manualExpenses: withoutInvestment(manualExpenses, excludeInvestment),
+        salaryExpenses,
+      });
       return { month, ...summary };
     })
   );
