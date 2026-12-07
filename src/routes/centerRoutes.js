@@ -104,6 +104,15 @@ const {
   downloadStaffDocument,
   deleteStaffDocument,
 } = require('../controllers/staffDocumentController');
+const {
+  listCandidates,
+  createCandidate,
+  updateCandidate,
+  deleteCandidate,
+  uploadCandidateCv,
+  downloadCandidateCv,
+  deleteCandidateCv,
+} = require('../controllers/hiringController');
 const ErrorHandler = require('../utils/errorHandler');
 
 const { isAuthenticatedUser, authorizeRoles } = require('../middleware/auth');
@@ -136,6 +145,39 @@ const handleStaffDocUpload = (req, res, next) => {
     if (!err) return next();
     if (err instanceof multer.MulterError) {
       const message = err.code === 'LIMIT_FILE_SIZE' ? 'El archivo supera los 10 MB' : STAFF_DOC_TYPE_ERROR;
+      return next(new ErrorHandler(message, 400));
+    }
+    return next(err);
+  });
+};
+
+// CV de candidatos: igual que los documentos de personal, pero admite también .doc e imágenes.
+const CV_MIME_TYPES = [
+  ...STAFF_DOC_MIME_TYPES,
+  'application/msword',
+  'image/jpeg',
+  'image/png',
+];
+const CV_EXTENSIONS = /\.(pdf|docx?|txt|jpe?g|png)$/i;
+const CV_TYPE_ERROR = 'Solo se admiten PDF, Word, TXT, JPG o PNG';
+
+const cvUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 10 * 1024 * 1024, files: 1 },
+  fileFilter: (req, file, cb) => {
+    const name = Buffer.from(file.originalname || '', 'latin1').toString('utf8');
+    const okMime = CV_MIME_TYPES.includes(file.mimetype);
+    const genericMime = !file.mimetype || file.mimetype === 'application/octet-stream';
+    if (okMime || (genericMime && CV_EXTENSIONS.test(name))) return cb(null, true);
+    return cb(new ErrorHandler(CV_TYPE_ERROR, 400));
+  },
+}).single('file');
+
+const handleCvUpload = (req, res, next) => {
+  cvUpload(req, res, (err) => {
+    if (!err) return next();
+    if (err instanceof multer.MulterError) {
+      const message = err.code === 'LIMIT_FILE_SIZE' ? 'El archivo supera los 10 MB' : CV_TYPE_ERROR;
       return next(new ErrorHandler(message, 400));
     }
     return next(err);
@@ -175,6 +217,14 @@ router.get('/:id/users/:userId/documents', authorizeRoles('admin'), listStaffDoc
 router.post('/:id/users/:userId/documents', authorizeRoles('admin'), handleStaffDocUpload, uploadStaffDocument);
 router.get('/:id/users/:userId/documents/:docId/download', authorizeRoles('admin'), downloadStaffDocument);
 router.delete('/:id/users/:userId/documents/:docId', authorizeRoles('admin'), deleteStaffDocument);
+// Contratación (solo admins): candidatos, entrevista, valoración y CV.
+router.get('/:id/hiring/candidates', authorizeRoles('admin'), listCandidates);
+router.post('/:id/hiring/candidates', authorizeRoles('admin'), createCandidate);
+router.put('/:id/hiring/candidates/:candidateId', authorizeRoles('admin'), updateCandidate);
+router.delete('/:id/hiring/candidates/:candidateId', authorizeRoles('admin'), deleteCandidate);
+router.post('/:id/hiring/candidates/:candidateId/cv', authorizeRoles('admin'), handleCvUpload, uploadCandidateCv);
+router.get('/:id/hiring/candidates/:candidateId/cv', authorizeRoles('admin'), downloadCandidateCv);
+router.delete('/:id/hiring/candidates/:candidateId/cv', authorizeRoles('admin'), deleteCandidateCv);
 router.get('/:id/waitlist/tariff-types', authorizeRoles('admin', 'encargado'), getWaitlistTariffTypes);
 router.post('/:id/waitlist/tariff-types', authorizeRoles('admin', 'encargado'), createWaitlistTariffType);
 router.delete('/:id/waitlist/tariff-types/:typeId', authorizeRoles('admin', 'encargado'), deleteWaitlistTariffType);
