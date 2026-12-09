@@ -193,3 +193,80 @@ exports.deleteCandidateCv = catchAsyncErrors(async (req, res, next) => {
   if (!doc) return next(new ErrorHandler('Candidato no encontrado', 404));
   res.status(200).json({ success: true, candidate: toCandidate(doc) });
 });
+
+// ─── Guion de entrevista editable por centro ─────────────────────────────────
+const HiringTemplate = require('../models/HiringTemplate');
+
+const str = (value, max) => String(value ?? '').slice(0, max);
+const safeId = (value, fallback) => (KEY_RE.test(String(value || '')) ? String(value) : fallback);
+const arr = (value, max) => (Array.isArray(value) ? value.slice(0, max) : []);
+let idSeq = 0;
+const newId = (prefix) => `${prefix}_${Date.now().toString(36)}${(idSeq++).toString(36)}`;
+
+const cleanCheck = (c) => ({ id: safeId(c?.id, newId('c')), text: str(c?.text, 1000).trim(), hint: str(c?.hint, 1000) });
+
+const sanitizeTemplate = (input) => {
+  if (!input || typeof input !== 'object' || !Array.isArray(input.blocks)) return null;
+  const blocks = arr(input.blocks, 30).map((b) => {
+    const block = {
+      id: safeId(b?.id, newId('b')),
+      title: str(b?.title, 300).trim() || 'Apartado',
+      minutes: Math.max(0, Math.min(240, Math.round(Number(b?.minutes) || 0))),
+      intro: arr(b?.intro, 30).map((p) => str(p, 4000)).filter((p) => p.trim()),
+      script: str(b?.script, 6000),
+      note: str(b?.note, 3000),
+      questions: arr(b?.questions, 80)
+        .map((q) => ({ id: safeId(q?.id, newId('q')), text: str(q?.text, 2000).trim(), hint: str(q?.hint, 2000) }))
+        .filter((q) => q.text),
+      checkGroups: arr(b?.checkGroups, 20).map((g) => ({
+        id: safeId(g?.id, newId('g')),
+        title: str(g?.title, 300),
+        description: str(g?.description, 2000),
+        checks: arr(g?.checks, 60).map(cleanCheck).filter((c) => c.text),
+      })),
+    };
+    if (b?.coachTest && typeof b.coachTest === 'object') {
+      block.coachTest = {
+        title: str(b.coachTest.title, 300),
+        format: str(b.coachTest.format, 300),
+        exercises: arr(b.coachTest.exercises, 30)
+          .map((e) => ({ name: str(e?.name, 300).trim(), focus: str(e?.focus, 1000) }))
+          .filter((e) => e.name),
+      };
+    }
+    return block;
+  });
+  return {
+    blocks,
+    redFlags: arr(input.redFlags, 60).map(cleanCheck).filter((c) => c.text),
+    advice: arr(input.advice, 30).map((a) => str(a, 2000)).filter((a) => a.trim()),
+  };
+};
+
+exports.getHiringTemplate = catchAsyncErrors(async (req, res, next) => {
+  const { id: centerId } = req.params;
+  if (!assertValidIds([centerId], next)) return;
+  const doc = await HiringTemplate.findOne({ center: centerId }).lean();
+  res.status(200).json({ success: true, template: doc?.template || null, updatedAt: doc?.updatedAt || null });
+});
+
+exports.saveHiringTemplate = catchAsyncErrors(async (req, res, next) => {
+  const { id: centerId } = req.params;
+  if (!assertValidIds([centerId], next)) return;
+  const template = sanitizeTemplate(req.body?.template);
+  if (!template) return next(new ErrorHandler('Guion no valido', 400));
+  const doc = await HiringTemplate.findOneAndUpdate(
+    { center: centerId },
+    { $set: { template, updatedBy: req.user._id || req.user.id } },
+    { new: true, upsert: true, setDefaultsOnInsert: true }
+  ).lean();
+  res.status(200).json({ success: true, template: doc.template, updatedAt: doc.updatedAt });
+});
+
+// Vuelve al guion por defecto (borra el personalizado del centro).
+exports.resetHiringTemplate = catchAsyncErrors(async (req, res, next) => {
+  const { id: centerId } = req.params;
+  if (!assertValidIds([centerId], next)) return;
+  await HiringTemplate.deleteOne({ center: centerId });
+  res.status(200).json({ success: true, template: null });
+});

@@ -112,6 +112,9 @@ const {
   uploadCandidateCv,
   downloadCandidateCv,
   deleteCandidateCv,
+  getHiringTemplate,
+  saveHiringTemplate,
+  resetHiringTemplate,
 } = require('../controllers/hiringController');
 const ErrorHandler = require('../utils/errorHandler');
 
@@ -218,6 +221,9 @@ router.post('/:id/users/:userId/documents', authorizeRoles('admin'), handleStaff
 router.get('/:id/users/:userId/documents/:docId/download', authorizeRoles('admin'), downloadStaffDocument);
 router.delete('/:id/users/:userId/documents/:docId', authorizeRoles('admin'), deleteStaffDocument);
 // Contratación (solo admins): candidatos, entrevista, valoración y CV.
+router.get('/:id/hiring/template', authorizeRoles('admin'), getHiringTemplate);
+router.put('/:id/hiring/template', authorizeRoles('admin'), saveHiringTemplate);
+router.delete('/:id/hiring/template', authorizeRoles('admin'), resetHiringTemplate);
 router.get('/:id/hiring/candidates', authorizeRoles('admin'), listCandidates);
 router.post('/:id/hiring/candidates', authorizeRoles('admin'), createCandidate);
 router.put('/:id/hiring/candidates/:candidateId', authorizeRoles('admin'), updateCandidate);
