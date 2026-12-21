@@ -1,4 +1,6 @@
+const mongoose = require('mongoose');
 const Checklist = require('../models/Checklist');
+const User = require('../models/User');
 const ChecklistAlertDismissal = require('../models/ChecklistAlertDismissal');
 const UserCenterRole = require('../models/UserCenterRole');
 const ErrorHandler = require('../utils/errorHandler');
@@ -126,9 +128,12 @@ exports.getChecklists = catchAsyncErrors(async (req, res, next) => {
   res.status(200).json({ success: true, checklists });
 });
 
-exports.markItemDone = catchAsyncErrors(async (req, res, next) => {
+async function loadChecklistForWrite(req, next) {
   const checklist = await Checklist.findById(req.params.id);
-  if (!checklist) return next(new ErrorHandler('Checklist not found', 404));
+  if (!checklist) {
+    next(new ErrorHandler('Checklist not found', 404));
+    return null;
+  }
 
   const isAssignedUser = checklist.assignedUser && checklist.assignedUser.toString() === req.user.id;
   if (!isAssignedUser && req.user.role !== 'admin') {
@@ -139,14 +144,40 @@ exports.markItemDone = catchAsyncErrors(async (req, res, next) => {
     });
 
     if (!assignment) {
-      return next(new ErrorHandler('Unauthorized', 403));
+      next(new ErrorHandler('Unauthorized', 403));
+      return null;
     }
   }
+
+  return checklist;
+}
+
+function parseCommentFields(body) {
+  const comment = typeof body.comment === 'string' ? body.comment.trim().slice(0, 2000) : null;
+  const commentKey = typeof body.commentKey === 'string' ? body.commentKey.trim().slice(0, 200) : null;
+  return { comment, commentKey };
+}
+
+function applyComment(item, { comment, commentKey }, userId) {
+  item.comment = comment;
+  item.commentBy = userId;
+  item.commentAt = new Date();
+  if (commentKey) item.commentKey = commentKey;
+}
+
+exports.markItemDone = catchAsyncErrors(async (req, res, next) => {
+  const checklist = await loadChecklistForWrite(req, next);
+  if (!checklist) return;
 
   const { itemIndex, done } = req.body;
 
   if (itemIndex === undefined || itemIndex < 0 || itemIndex >= checklist.items.length) {
     return next(new ErrorHandler('Invalid itemIndex', 400));
+  }
+
+  const commentFields = parseCommentFields(req.body);
+  if (done && commentFields.comment) {
+    applyComment(checklist.items[itemIndex], commentFields, req.user.id);
   }
 
   checklist.items[itemIndex].done = !!done;
@@ -157,8 +188,112 @@ exports.markItemDone = catchAsyncErrors(async (req, res, next) => {
   checklist.status = allDone ? 'completed' : 'in_progress';
 
   await checklist.save();
+  await checklist.populate('items.commentBy', 'name');
 
   res.status(200).json({ success: true, checklist });
+});
+
+exports.updateItemComment = catchAsyncErrors(async (req, res, next) => {
+  const checklist = await loadChecklistForWrite(req, next);
+  if (!checklist) return;
+
+  const { itemIndex } = req.body;
+  if (itemIndex === undefined || itemIndex < 0 || itemIndex >= checklist.items.length) {
+    return next(new ErrorHandler('Invalid itemIndex', 400));
+  }
+
+  const commentFields = parseCommentFields(req.body);
+  if (!commentFields.comment) {
+    return next(new ErrorHandler('comment is required', 400));
+  }
+
+  applyComment(checklist.items[itemIndex], commentFields, req.user.id);
+  await checklist.save();
+  await checklist.populate('items.commentBy', 'name');
+
+  res.status(200).json({ success: true, checklist });
+});
+
+exports.getLastComments = catchAsyncErrors(async (req, res, next) => {
+  const { centerId, date, keys } = req.query;
+  const keyList = String(keys || '')
+    .split(',')
+    .map((k) => k.trim())
+    .filter(Boolean);
+
+  if (!centerId || !date || keyList.length === 0) {
+    return next(new ErrorHandler('centerId, date and keys are required', 400));
+  }
+
+  if (!mongoose.Types.ObjectId.isValid(centerId)) {
+    return next(new ErrorHandler('Invalid centerId', 400));
+  }
+
+  if (req.user.role !== 'admin') {
+    const assignment = await UserCenterRole.findOne({
+      user: req.user.id,
+      center: centerId,
+      active: true,
+    });
+
+    if (!assignment) {
+      return next(new ErrorHandler('Unauthorized', 403));
+    }
+  }
+
+  const parsed = new Date(date);
+  if (Number.isNaN(parsed.getTime())) {
+    return next(new ErrorHandler('Invalid date', 400));
+  }
+  const dateOnly = new Date(parsed.toISOString().split('T')[0]);
+
+  const rows = await Checklist.aggregate([
+    {
+      $match: {
+        center: new mongoose.Types.ObjectId(centerId),
+        date: { $lt: dateOnly },
+        'items.commentKey': { $in: keyList },
+      },
+    },
+    { $unwind: '$items' },
+    {
+      $match: {
+        'items.commentKey': { $in: keyList },
+        'items.comment': { $nin: ['', null] },
+      },
+    },
+    { $sort: { date: -1, 'items.commentAt': -1 } },
+    {
+      $group: {
+        _id: '$items.commentKey',
+        comment: { $first: '$items.comment' },
+        commentBy: { $first: '$items.commentBy' },
+        commentAt: { $first: '$items.commentAt' },
+        date: { $first: '$date' },
+      },
+    },
+    {
+      $lookup: {
+        from: User.collection.name,
+        localField: 'commentBy',
+        foreignField: '_id',
+        as: 'byUser',
+      },
+    },
+  ]);
+
+  const comments = {};
+  rows.forEach((row) => {
+    const byUser = row.byUser && row.byUser[0];
+    comments[row._id] = {
+      comment: row.comment,
+      by: byUser ? { _id: byUser._id, name: byUser.name } : null,
+      at: row.commentAt,
+      date: row.date,
+    };
+  });
+
+  res.status(200).json({ success: true, comments });
 });
 
 exports.adminReview = catchAsyncErrors(async (req, res, next) => {

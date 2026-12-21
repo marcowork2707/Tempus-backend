@@ -74,6 +74,10 @@ const centerSchema = new mongoose.Schema(
           'stock-control',
         ],
       },
+      commentTaskKeys: {
+        type: [String],
+        default: [],
+      },
       cleaningTasks: {
         type: [
           {

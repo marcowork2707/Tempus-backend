@@ -1384,7 +1384,7 @@ exports.updateCenter = catchAsyncErrors(async (req, res, next) => {
 
 // Update Checklist Templates (Admin only)
 exports.updateChecklistTemplates = catchAsyncErrors(async (req, res, next) => {
-  const { openingTasks, openingEarlyTasks, closingTasks, dailyTaskKeys, cleaningTasks, generalCleaningTasks } = req.body;
+  const { openingTasks, openingEarlyTasks, closingTasks, dailyTaskKeys, cleaningTasks, generalCleaningTasks, commentTaskKeys } = req.body;
 
   let center = await Center.findById(req.params.id);
 
@@ -1410,6 +1410,12 @@ exports.updateChecklistTemplates = catchAsyncErrors(async (req, res, next) => {
     center.checklistTemplates.dailyTaskKeys = dailyTaskKeys
       .map((key) => String(key || '').trim())
       .filter(Boolean);
+  }
+
+  if (Array.isArray(commentTaskKeys)) {
+    center.checklistTemplates.commentTaskKeys = Array.from(
+      new Set(commentTaskKeys.map((key) => String(key || '').trim()).filter(Boolean))
+    );
   }
 
   if (Array.isArray(cleaningTasks)) {

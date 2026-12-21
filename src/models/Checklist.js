@@ -14,6 +14,19 @@ const checklistItemSchema = new mongoose.Schema({
     type: mongoose.Schema.Types.ObjectId,
     ref: 'User',
   },
+  comment: {
+    type: String,
+    default: '',
+  },
+  commentBy: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User',
+  },
+  commentAt: Date,
+  commentKey: {
+    type: String,
+    default: '',
+  },
 });
 
 const checklistSchema = new mongoose.Schema(
