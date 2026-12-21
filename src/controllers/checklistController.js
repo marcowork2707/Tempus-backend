@@ -49,12 +49,16 @@ exports.createChecklist = catchAsyncErrors(async (req, res, next) => {
     .populate('items.doneBy', 'name email');
 
   if (existingChecklist) {
-    if (isSharedChecklistType(checklistType) && processedItems.length > 0) {
+    // Tareas añadidas a la configuración después de crear la lista del día: se añaden las que falten
+    // (compartidas y limpieza por semana; apertura/cierre se dejan como estaban).
+    const appendsMissing = isSharedChecklistType(checklistType) || checklistType === 'cleaning';
+    if (appendsMissing && processedItems.length > 0) {
       const existingLabels = new Set(existingChecklist.items.map((item) => item.label));
       const missingItems = processedItems.filter((item) => !existingLabels.has(item.label));
 
       if (missingItems.length > 0) {
         existingChecklist.items.push(...missingItems);
+        if (existingChecklist.status === 'completed') existingChecklist.status = 'in_progress';
         await existingChecklist.save();
       }
     }
